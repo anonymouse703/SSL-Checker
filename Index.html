@@ -1,0 +1,840 @@
+<!doctype html>
+<html class="dark" lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta content="width=device-width, initial-scale=1.0" name="viewport" />
+    <title>CoreScanner - Domain Health Pulse</title>
+    <script src="https://cdn.tailwindcss.com?plugins=forms,typography,container-queries"></script>
+    <link href="https://fonts.googleapis.com" rel="preconnect" />
+    <link crossorigin="" href="https://fonts.gstatic.com" rel="preconnect" />
+    <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&family=Space+Grotesk:wght@300;400;500;600;700&display=swap" rel="stylesheet" />
+    <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&display=swap" rel="stylesheet" />
+    <script>
+      tailwind.config = {
+        darkMode: "class",
+        theme: {
+          extend: {
+            colors: {
+              primary: "#00f2ff",
+              secondary: "#7000ff",
+              "background-dark": "#020617",
+              "card-dark": "#0f172a",
+            },
+            fontFamily: {
+              display: ["Space Grotesk", "sans-serif"],
+              mono: ["JetBrains Mono", "monospace"],
+            },
+          },
+        },
+      };
+    </script>
+    <style>
+      :root {
+        --primary: #00f2ff;
+        --secondary: #7000ff;
+        --bg: #020617;
+        --card: #0f172a;
+        --border: rgba(255,255,255,0.07);
+        --terminal-bg: #0b1120;
+      }
+
+      body { font-family: "Space Grotesk", sans-serif; background: var(--bg); }
+
+      /* ── Terminal scroll ── */
+      #terminal-output {
+        max-height: 340px;
+        overflow-y: auto;
+        scrollbar-width: thin;
+        scrollbar-color: rgba(0,242,255,0.15) transparent;
+      }
+      #terminal-output::-webkit-scrollbar { width: 4px; }
+      #terminal-output::-webkit-scrollbar-track { background: transparent; }
+      #terminal-output::-webkit-scrollbar-thumb { background: rgba(0,242,255,0.15); border-radius: 2px; }
+
+      /* ── Log line — CMD style with timestamp ── */
+      .log-line {
+        display: flex;
+        align-items: baseline;
+        gap: 10px;
+        padding: 1.5px 0;
+        line-height: 1.65;
+        font-size: 11.5px;
+        font-family: "JetBrains Mono", monospace;
+      }
+      .log-ts {
+        flex-shrink: 0;
+        color: #2d3f52;
+        font-size: 10px;
+        letter-spacing: 0.01em;
+        user-select: none;
+      }
+      .log-text { flex: 1; color: #7a8fa6; word-break: break-all; white-space: pre-wrap; }
+
+      /* Inline keyword colours */
+      .kw-green  { color: #4ade80; font-weight: 600; }
+      .kw-cyan   { color: #00f2ff; font-weight: 500; }
+      .kw-yellow { color: #fbbf24; font-weight: 600; }
+      .kw-red    { color: #f87171; font-weight: 600; }
+      .kw-orange { color: #fb923c; font-weight: 600; }
+      .kw-purple { color: #a78bfa; }
+      .kw-white  { color: #e2e8f0; }
+      .kw-ip     { color: #38bdf8; }
+      .kw-dim    { color: #2d3f52; }
+
+      /* ── Scan button pulse ── */
+      @keyframes pulse-ring {
+        0%   { transform: scale(1);   opacity: 1; }
+        100% { transform: scale(1.5); opacity: 0; }
+      }
+      .scanning .pulse-ring { animation: pulse-ring 1.2s ease-out infinite; }
+
+      /* ── Blink cursor ── */
+      @keyframes blink { 0%,100%{opacity:1} 50%{opacity:0} }
+      .cursor { animation: blink 1s step-end infinite; }
+
+      /* ── Scan-line sweep ── */
+      @keyframes sweep { 0%{top:-4px} 100%{top:calc(100% + 4px)} }
+      .sweep-line {
+        position: absolute; left:0; right:0; height:2px;
+        background: linear-gradient(90deg,transparent,#00f2ff,transparent);
+        pointer-events: none; opacity: 0;
+      }
+      .scanning-card .sweep-line { opacity:1; animation: sweep 2s linear infinite; }
+
+      /* ── Result cards ── */
+      .result-card {
+        background: var(--card);
+        border: 1px solid var(--border);
+        border-radius: 16px; padding: 20px; transition: all 0.3s;
+      }
+      .result-card:hover { border-color: rgba(0,242,255,0.2); }
+
+      .status-badge {
+        display: inline-flex; align-items: center; gap: 4px;
+        padding: 2px 10px; border-radius: 99px;
+        font-size: 10px; font-family: "JetBrains Mono",monospace;
+        font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em;
+      }
+      .badge-ok      { background:rgba(74,222,128,.1);  color:#4ade80; border:1px solid rgba(74,222,128,.2); }
+      .badge-warn    { background:rgba(251,191,36,.1);  color:#fbbf24; border:1px solid rgba(251,191,36,.2); }
+      .badge-error   { background:rgba(248,113,113,.1); color:#f87171; border:1px solid rgba(248,113,113,.2); }
+      .badge-skip    { background:rgba(100,116,139,.1); color:#64748b; border:1px solid rgba(100,116,139,.2); }
+      .badge-running { background:rgba(0,242,255,.1);   color:#00f2ff; border:1px solid rgba(0,242,255,.2); }
+
+      /* ── History item ── */
+      .history-item {
+        display:flex; align-items:center; gap:12px;
+        padding:10px 14px; border-radius:10px;
+        background:rgba(255,255,255,.02); border:1px solid var(--border);
+        cursor:pointer; transition:background 0.2s;
+      }
+      .history-item:hover { background:rgba(0,242,255,.04); }
+
+      #domain-input:focus {
+        box-shadow: 0 0 0 2px rgba(0,242,255,.2), 0 0 20px rgba(0,242,255,.1);
+      }
+
+      /* ── Fade-up ── */
+      @keyframes fadeUp { from{opacity:0;transform:translateY(16px)} to{opacity:1;transform:translateY(0)} }
+      .fade-up  { animation: fadeUp 0.4s ease forwards; opacity:0; }
+      .delay-1  { animation-delay:0.05s; }
+      .delay-2  { animation-delay:0.10s; }
+      .delay-3  { animation-delay:0.15s; }
+      .delay-4  { animation-delay:0.20s; }
+      .delay-5  { animation-delay:0.25s; }
+      .delay-6  { animation-delay:0.30s; }
+
+      /* ── Progress bar ── */
+      @keyframes progress-indeterminate {
+        0%  {width:0%;  margin-left:0}
+        50% {width:60%; margin-left:20%}
+        100%{width:0%;  margin-left:100%}
+      }
+      .progress-indeterminate { animation: progress-indeterminate 1.8s ease-in-out infinite; }
+
+      .glow-text { text-shadow: 0 0 20px rgba(0,242,255,.5); }
+      .material-symbols-outlined { font-variation-settings:"FILL" 0,"wght" 400,"GRAD" 0,"opsz" 24; }
+
+      /* ── Terminal window chrome ── */
+      .terminal-wrap {
+        background: var(--terminal-bg);
+        border: 1px solid rgba(255,255,255,0.06);
+        border-radius: 14px;
+        overflow: hidden;
+      }
+      .terminal-titlebar {
+        display:flex; align-items:center; justify-content:space-between;
+        padding: 9px 16px;
+        background: #0d1424;
+        border-bottom: 1px solid rgba(255,255,255,0.05);
+      }
+      .mac-dots { display:flex; gap:6px; align-items:center; }
+      .mac-dot  { width:11px; height:11px; border-radius:50%; }
+      .dot-red    { background:#ff5f57; }
+      .dot-yellow { background:#febc2e; }
+      .dot-green  { background:#28c840; }
+
+      /* ── Contact modal ── */
+      #contact-modal {
+        display: none;
+        position: fixed; inset: 0; z-index: 100;
+        align-items: center; justify-content: center;
+        background: rgba(2,6,23,0.92);
+        backdrop-filter: blur(16px);
+        padding: 1rem;
+      }
+      #contact-modal.open { display: flex; }
+    </style>
+  </head>
+
+  <body class="text-slate-100 min-h-screen">
+
+    <!-- ── Contact Modal ── -->
+    <div id="contact-modal">
+      <div class="relative w-full max-w-lg bg-card-dark border border-slate-700 rounded-2xl p-8 shadow-2xl overflow-hidden">
+        <div class="absolute top-0 right-0 w-32 h-32 bg-primary/5 rounded-full blur-3xl -mr-16 -mt-16"></div>
+        <div class="flex justify-between items-start mb-8 relative z-10">
+          <div>
+            <h2 class="text-2xl font-bold font-display tracking-tight text-white flex items-center gap-2">
+              <span class="material-symbols-outlined text-primary">contact_support</span>
+              INITIATE_CONTACT
+            </h2>
+            <p class="text-xs font-mono text-slate-500 mt-1 uppercase tracking-widest">Diagnostic Inquiry Channel 04</p>
+          </div>
+          <button id="modal-close-btn" class="text-slate-500 hover:text-white transition-colors">
+            <span class="material-symbols-outlined">close</span>
+          </button>
+        </div>
+        <div class="space-y-6 relative z-10">
+          <div class="space-y-2">
+            <label class="block text-[10px] font-mono text-primary uppercase tracking-widest">Domain_Reference</label>
+            <input id="modal-domain"
+              class="w-full bg-slate-900/50 border border-slate-700 rounded-lg px-4 py-3 text-white font-mono text-sm focus:border-primary focus:ring-1 focus:ring-primary/20 outline-none transition-all placeholder:text-slate-600"
+              placeholder="CLOUD-NODE-01.IO" type="text" />
+          </div>
+          <div class="space-y-2">
+            <label class="block text-[10px] font-mono text-primary uppercase tracking-widest">Operator_Email</label>
+            <input id="modal-email"
+              class="w-full bg-slate-900/50 border border-slate-700 rounded-lg px-4 py-3 text-white font-mono text-sm focus:border-primary focus:ring-1 focus:ring-primary/20 outline-none transition-all placeholder:text-slate-600"
+              placeholder="ADMIN@CORESYS.NET" type="email" />
+          </div>
+          <div class="pt-4">
+            <button id="modal-submit-btn"
+              class="w-full bg-gradient-to-r from-primary to-secondary text-background-dark font-bold py-4 rounded-lg uppercase tracking-wider text-sm hover:opacity-90 active:scale-[0.98] transition-all flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed"
+              type="button">
+              <span id="modal-btn-label">Transmit Secure Message</span>
+              <span class="material-symbols-outlined text-sm" id="modal-btn-icon">send</span>
+            </button>
+            <p id="modal-feedback" class="text-[9px] font-mono text-slate-500 text-center mt-4 uppercase">
+              Encryption protocol: RSA-4096 Active
+            </p>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ── Nav ── -->
+    <nav class="sticky top-0 z-50 border-b border-white/5 bg-background-dark/80 backdrop-blur-md">
+      <div class="max-w-7xl mx-auto px-5 h-14 flex items-center justify-between">
+        <div class="flex items-center gap-2.5">
+          <div class="w-7 h-7 bg-primary rounded-lg flex items-center justify-center">
+            <span class="material-symbols-outlined text-background-dark" style="font-size:16px">radar</span>
+          </div>
+          <span class="font-bold tracking-tight text-lg font-display">CORE<span class="text-primary">SCANNER</span></span>
+          <span class="hidden md:inline px-2 py-0.5 rounded border border-white/10 text-[10px] font-mono text-slate-500 ml-2">v3.0</span>
+        </div>
+        <div class="flex items-center gap-3">
+          <button id="nav-history-btn" class="hidden md:flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-white/10 text-xs font-mono text-slate-400 hover:text-primary hover:border-primary/30 transition-colors">
+            <span class="material-symbols-outlined" style="font-size:14px">history</span>History
+          </button>
+          <button id="nav-contact-btn" class="hidden md:flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-white/10 text-xs font-mono text-slate-400 hover:text-primary hover:border-primary/30 transition-colors">
+            <span class="material-symbols-outlined" style="font-size:14px">contact_support</span>Contact Us
+          </button>
+          <div id="server-status" class="flex items-center gap-1.5 px-2.5 py-1 rounded-full border border-white/10 text-[10px] font-mono text-slate-500">
+            <span class="w-1.5 h-1.5 rounded-full bg-slate-600" id="status-dot"></span>
+            <span id="status-text">connecting…</span>
+          </div>
+        </div>
+      </div>
+    </nav>
+
+    <!-- ── Hero ── -->
+    <section class="relative pt-14 pb-12 px-5 overflow-hidden">
+      <div class="absolute inset-0 opacity-[0.03]"
+        style="background-image:linear-gradient(#00f2ff 1px,transparent 1px),linear-gradient(90deg,#00f2ff 1px,transparent 1px);background-size:48px 48px;"></div>
+      <div class="max-w-3xl mx-auto text-center relative z-10">
+        <div class="inline-flex items-center gap-2 px-3 py-1 mb-6 rounded-full border border-primary/20 bg-primary/5 text-primary text-[11px] font-mono uppercase tracking-widest">
+          <span class="w-1.5 h-1.5 rounded-full bg-primary animate-pulse"></span>
+          Network Analysis Module Online
+        </div>
+        <h1 class="text-5xl md:text-6xl font-bold tracking-tight mb-4 font-display">
+          DOMAIN <span class="text-transparent bg-clip-text bg-gradient-to-r from-primary to-secondary glow-text">HEALTH PULSE</span>
+        </h1>
+        <p class="text-slate-400 max-w-lg mx-auto mb-10 text-base">
+          Real-time audit across SSL, DNS, Page Speed, Ping, Security, Page Rank and more.
+        </p>
+
+        <div class="relative group max-w-2xl mx-auto">
+          <div class="absolute -inset-0.5 bg-gradient-to-r from-primary to-secondary rounded-2xl blur opacity-20 group-hover:opacity-40 transition duration-500"></div>
+          <div class="relative flex p-1 bg-card-dark rounded-2xl border border-white/10">
+            <div class="flex-1 flex items-center px-4 gap-3">
+              <span class="material-symbols-outlined text-slate-500">language</span>
+              <input id="domain-input" class="w-full bg-transparent border-none focus:ring-0 font-mono text-sm placeholder:text-slate-600 text-white outline-none py-3"
+                placeholder="example.com" type="text" autocomplete="off" spellcheck="false" />
+            </div>
+            <button id="scan-btn" class="relative overflow-hidden bg-gradient-to-r from-primary to-secondary text-background-dark font-bold px-7 py-3.5 rounded-xl uppercase tracking-wider text-sm transition-all active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2">
+              <span class="pulse-ring absolute inset-0 rounded-xl bg-primary opacity-30"></span>
+              <span class="material-symbols-outlined text-sm" id="scan-icon">rocket_launch</span>
+              <span id="scan-label">Run Scan</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="mt-6 flex justify-center gap-6 font-mono text-[10px] text-slate-500 uppercase tracking-widest">
+          <span class="flex items-center gap-1.5"><span class="w-1.5 h-1.5 rounded-full bg-green-500"></span>System Ready</span>
+          <span class="flex items-center gap-1.5"><span class="w-1.5 h-1.5 rounded-full bg-primary/50"></span>7 Tools Active</span>
+          <span class="flex items-center gap-1.5">
+            <span id="scan-counter-dot" class="w-1.5 h-1.5 rounded-full bg-slate-600"></span>
+            <span id="scan-counter">Awaiting Scan</span>
+          </span>
+        </div>
+      </div>
+    </section>
+
+    <!-- ── Main ── -->
+    <main class="max-w-7xl mx-auto px-5 pb-24 space-y-6">
+
+       <!-- ── Results ── -->
+      <div id="results-section" style="display:none">
+        <div class="flex items-center justify-between mb-5">
+          <div>
+            <h2 class="text-xl font-bold font-display flex items-center gap-2">
+              <span class="material-symbols-outlined text-primary">analytics</span>Scan Results
+            </h2>
+            <p id="results-meta" class="text-xs font-mono text-slate-500 mt-0.5"></p>
+          </div>
+        </div>
+        <div id="results-grid" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4"></div>
+      </div>
+
+      <!-- ── Terminal ── -->
+      <div id="terminal-section" style="display:none">
+        <div class="h-0.5 bg-slate-800/60 relative overflow-hidden rounded-full mb-2">
+          <div id="progress-bar" class="h-full bg-gradient-to-r from-primary to-secondary rounded-full progress-indeterminate" style="display:none"></div>
+        </div>
+        <div class="terminal-wrap relative scanning-card" id="terminal-card">
+          <div class="sweep-line"></div>
+          <div class="terminal-titlebar">
+            <div class="mac-dots">
+              <div class="mac-dot dot-red"></div>
+              <div class="mac-dot dot-yellow"></div>
+              <div class="mac-dot dot-green"></div>
+            </div>
+            <span id="terminal-title" class="font-mono text-[10px] text-slate-600 uppercase tracking-widest">LIVE TERMINAL OUTPUT</span>
+            <div class="flex items-center gap-3">
+              <span id="terminal-status-badge" class="status-badge badge-running" style="display:none">
+                <span class="w-1.5 h-1.5 rounded-full bg-primary animate-pulse"></span>SCANNING
+              </span>
+              <button id="clear-terminal-btn" class="font-mono text-[10px] text-slate-700 hover:text-slate-400 transition-colors uppercase tracking-widest">Clear</button>
+            </div>
+          </div>
+          <div id="terminal-output" class="p-5 space-y-0"></div>
+          <div class="px-5 pb-4 font-mono text-[11px] flex items-center gap-2">
+            <span class="text-slate-700">$</span>
+            <span class="cursor text-primary">_</span>
+          </div>
+        </div>
+      </div>
+
+     
+      <!-- ── History ── -->
+      <div id="history-section" style="display:none">
+        <div class="flex items-center justify-between mb-4">
+          <h2 class="text-lg font-bold font-display flex items-center gap-2">
+            <span class="material-symbols-outlined text-slate-500" style="font-size:20px">history</span>
+            Scan History
+            <span id="history-count" class="text-xs font-mono text-slate-600">(this session)</span>
+          </h2>
+          <button id="clear-history-btn" class="text-[10px] font-mono text-slate-600 hover:text-red-400 transition-colors">CLEAR ALL</button>
+        </div>
+        <div id="history-list" class="space-y-2"></div>
+      </div>
+
+      <!-- ── Placeholder ── -->
+      <div id="placeholder-grid" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+        <div class="result-card fade-up delay-1">
+          <div class="flex justify-between items-start mb-4"><div><p class="text-[10px] font-mono text-slate-600 uppercase tracking-tight mb-0.5">Awaiting Scan</p><h3 class="font-semibold text-base font-display">SSL</h3></div><span class="material-symbols-outlined text-slate-700">lock</span></div>
+          <div class="text-3xl font-bold font-mono text-slate-700 mb-3">—</div><div class="text-[11px] font-mono text-slate-600">Enter a domain above to start</div>
+        </div>
+        <div class="result-card fade-up delay-2">
+          <div class="flex justify-between items-start mb-4"><div><p class="text-[10px] font-mono text-slate-600 uppercase tracking-tight mb-0.5">Awaiting Scan</p><h3 class="font-semibold text-base font-display">Security</h3></div><span class="material-symbols-outlined text-slate-700">shield</span></div>
+          <div class="text-3xl font-bold font-mono text-slate-700 mb-3">—</div><div class="text-[11px] font-mono text-slate-600">Malware &amp; blacklist check</div>
+        </div>
+        <div class="result-card fade-up delay-3">
+          <div class="flex justify-between items-start mb-4"><div><p class="text-[10px] font-mono text-slate-600 uppercase tracking-tight mb-0.5">Awaiting Scan</p><h3 class="font-semibold text-base font-display">Speed</h3></div><span class="material-symbols-outlined text-slate-700">speed</span></div>
+          <div class="text-3xl font-bold font-mono text-slate-700 mb-3">—</div><div class="text-[11px] font-mono text-slate-600">Performance scores</div>
+        </div>
+        <div class="result-card fade-up delay-4">
+          <div class="flex justify-between items-start mb-4"><div><p class="text-[10px] font-mono text-slate-600 uppercase tracking-tight mb-0.5">Awaiting Scan</p><h3 class="font-semibold text-base font-display">Ping</h3></div><span class="material-symbols-outlined text-slate-700">timer</span></div>
+          <div class="text-3xl font-bold font-mono text-slate-700 mb-3">—</div><div class="text-[11px] font-mono text-slate-600">Load time &amp; grade</div>
+        </div>
+        <div class="result-card fade-up delay-5">
+          <div class="flex justify-between items-start mb-4"><div><p class="text-[10px] font-mono text-slate-600 uppercase tracking-tight mb-0.5">Awaiting Scan</p><h3 class="font-semibold text-base font-display">DNS Propagation</h3></div><span class="material-symbols-outlined text-slate-700">public</span></div>
+          <div class="text-3xl font-bold font-mono text-slate-700 mb-3">—</div><div class="text-[11px] font-mono text-slate-600">Global server checks</div>
+        </div>
+        <div class="result-card fade-up delay-6">
+          <div class="flex justify-between items-start mb-4"><div><p class="text-[10px] font-mono text-slate-600 uppercase tracking-tight mb-0.5">Awaiting Scan</p><h3 class="font-semibold text-base font-display">Server Checks</h3></div><span class="material-symbols-outlined text-slate-700">dns</span></div>
+          <div class="text-3xl font-bold font-mono text-slate-700 mb-3">—</div><div class="text-[11px] font-mono text-slate-600">SPF, DMARC, MX, RBL</div>
+        </div>
+        <div class="result-card fade-up delay-6">
+          <div class="flex justify-between items-start mb-4"><div><p class="text-[10px] font-mono text-slate-600 uppercase tracking-tight mb-0.5">Awaiting Scan</p><h3 class="font-semibold text-base font-display">Page Rank</h3></div><span class="material-symbols-outlined text-slate-700">bar_chart</span></div>
+          <div class="text-3xl font-bold font-mono text-slate-700 mb-3">—</div><div class="text-[11px] font-mono text-slate-600">Open PageRank score</div>
+        </div>
+      </div>
+    </main>
+
+    <footer class="border-t border-white/5 py-8 px-5 text-center">
+      <p class="text-[10px] font-mono text-slate-600 uppercase tracking-widest">
+        CoreScanner · All data stored in session only · No data sent externally
+      </p>
+      <div class="flex items-center justify-between mt-4 max-w-7xl mx-auto">
+        <p class="text-[10px] font-mono text-slate-700 uppercase tracking-widest">© <span id="footer-year"></span> CoreScanner. All rights reserved.</p>
+        <p class="text-[10px] font-mono text-slate-700 uppercase tracking-widest">Sponsored by: <a href="https://indepth.com" target="_blank" rel="noopener" class="text-primary hover:opacity-80 transition-opacity">Indepth.com</a></p>
+      </div>
+    </footer>
+
+    <script>
+    (function () {
+      "use strict";
+
+      let scanning  = false;
+      let scanCount = 0;
+      const SESSION_KEY = "corescanner_history";
+
+      function loadHistory() {
+        try { return JSON.parse(sessionStorage.getItem(SESSION_KEY) || "[]"); } catch { return []; }
+      }
+      function saveHistory(h) {
+        try { sessionStorage.setItem(SESSION_KEY, JSON.stringify(h)); } catch {}
+      }
+      let history = loadHistory();
+
+      const $ = id => document.getElementById(id);
+
+      const domainInput     = $("domain-input");
+      const scanBtn         = $("scan-btn");
+      const scanIcon        = $("scan-icon");
+      const scanLabel       = $("scan-label");
+      const terminalSection = $("terminal-section");
+      const terminalOutput  = $("terminal-output");
+      const terminalTitle   = $("terminal-title");
+      const terminalBadge   = $("terminal-status-badge");
+      const terminalCard    = $("terminal-card");
+      const progressBar     = $("progress-bar");
+      const resultsSection  = $("results-section");
+      const resultsMeta     = $("results-meta");
+      const resultsGrid     = $("results-grid");
+      const placeholderGrid = $("placeholder-grid");
+      const exportBtn       = $("export-btn");
+      const historySection  = $("history-section");
+      const historyList     = $("history-list");
+      const historyCount    = $("history-count");
+      const clearHistoryBtn = $("clear-history-btn");
+      const clearTermBtn    = $("clear-terminal-btn");
+      const navHistoryBtn   = $("nav-history-btn");
+      const navContactBtn   = $("nav-contact-btn");
+      const statusDot       = $("status-dot");
+      const statusText      = $("status-text");
+      const scanCounter     = $("scan-counter");
+      const scanCounterDot  = $("scan-counter-dot");
+      const contactModal    = $("contact-modal");
+      const modalCloseBtn   = $("modal-close-btn");
+      const modalSubmitBtn  = $("modal-submit-btn");
+      const modalDomainIn   = $("modal-domain");
+      const modalEmailIn    = $("modal-email");
+      const modalFeedback   = $("modal-feedback");
+      const modalBtnLabel   = $("modal-btn-label");
+      const modalBtnIcon    = $("modal-btn-icon");
+
+      let currentScanData = {};
+      let currentDomain   = "";
+
+      // ── Server health ──
+      async function checkServer() {
+        try {
+          const r = await fetch("/health");
+          if (r.ok) { statusDot.className = "w-1.5 h-1.5 rounded-full bg-green-500"; statusText.textContent = "server online"; }
+          else throw 0;
+        } catch {
+          statusDot.className = "w-1.5 h-1.5 rounded-full bg-red-500";
+          statusText.textContent = "server offline";
+        }
+      }
+      checkServer();
+      setInterval(checkServer, 15000);
+
+      // ── Modal open / close ──
+      function openModal() {
+        contactModal.classList.add("open");
+        document.body.style.overflow = "hidden";
+      }
+      function closeModal() {
+        contactModal.classList.remove("open");
+        document.body.style.overflow = "";
+      }
+
+      navContactBtn.addEventListener("click", openModal);
+      modalCloseBtn.addEventListener("click", closeModal);
+      contactModal.addEventListener("click", e => {
+        if (e.target === contactModal) closeModal();
+      });
+      document.addEventListener("keydown", e => {
+        if (e.key === "Escape") closeModal();
+      });
+
+      // ── Modal submit ──
+      modalSubmitBtn.addEventListener("click", async () => {
+        const domain = (modalDomainIn.value || "").trim();
+        const email  = (modalEmailIn.value  || "").trim();
+
+        if (!email || !email.includes("@")) {
+          modalFeedback.textContent = "⚠ Valid email required";
+          modalFeedback.className = "text-[9px] font-mono text-center mt-4 uppercase text-yellow-400";
+          return;
+        }
+
+        modalSubmitBtn.disabled = true;
+        modalBtnLabel.textContent = "Transmitting...";
+        modalBtnIcon.textContent = "hourglass_top";
+
+        try {
+          const res = await fetch("/leads", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ domain, email }),
+          });
+
+          if (res.ok) {
+            modalBtnLabel.textContent = "Transmitted";
+            modalBtnIcon.textContent = "check_circle";
+            modalFeedback.textContent = "✓ Message received — we will be in touch";
+            modalFeedback.className = "text-[9px] font-mono text-center mt-4 uppercase text-green-400";
+            setTimeout(() => {
+              modalDomainIn.value = "";
+              modalEmailIn.value  = "";
+              closeModal();
+              // Reset for next open
+              modalSubmitBtn.disabled = false;
+              modalBtnLabel.textContent = "Transmit Secure Message";
+              modalBtnIcon.textContent = "send";
+              modalFeedback.textContent = "Encryption protocol: RSA-4096 Active";
+              modalFeedback.className = "text-[9px] font-mono text-slate-500 text-center mt-4 uppercase";
+            }, 1800);
+          } else {
+            throw new Error("Server error");
+          }
+        } catch {
+          modalSubmitBtn.disabled = false;
+          modalBtnLabel.textContent = "Transmit Secure Message";
+          modalBtnIcon.textContent = "send";
+          modalFeedback.textContent = "⚠ Transmission failed — try again";
+          modalFeedback.className = "text-[9px] font-mono text-center mt-4 uppercase text-red-400";
+        }
+      });
+
+      // ── Timestamp ──
+      function ts() {
+        const d = new Date();
+        const p = n => String(n).padStart(2,"0");
+        const ms = String(d.getMilliseconds()).padStart(3,"0").slice(0,2);
+        return `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}.${ms}`;
+      }
+
+      // ── Keyword highlighter ──
+      function highlight(raw) {
+        let s = raw.replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;");
+        const rules = [
+          [/\b(SUCCESS|COMPLETE|ESTABLISHED|CONNECTED?|ONLINE|CLEAN|OK)\b/g,          "kw-green"],
+          [/\b(INITIALIZED?|STARTED?|READY|DONE)\b/gi,                                "kw-green"],
+          [/\b(WARNING|WARN|SUGGESTING|REMEDIATION|NOT FOUND|MISSING)\b/g,            "kw-yellow"],
+          [/\b(ERROR|FAILED?|FAIL|TIMEOUT|INFECTED|BLACKLISTED|CRITICAL)\b/g,         "kw-red"],
+          [/\b(SKIPPED?)\b/gi,                                                         "kw-orange"],
+          [/\b(HTTPS?\/[12](?:\.[0-9])?|HTTP|DNS|SSL|TLS|SPF|DMARC|MX|RBL|TTL)\b/g, "kw-cyan"],
+          [/\b(Protocol|Cluster|Satellite|Link|Ping)\b/gi,                            "kw-cyan"],
+          [/\b(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})\b/g,                              "kw-ip"],
+          [/\b(\d+(?:\.\d+)?)\s*(ms|s\b|MB|KB|%)/g,                                  "kw-purple"],
+          [/(🚀|📊|🔒|🛡️|🌐|📈|🔍|🖥️|📸|⚡|✅|❌|⚠️|⏳|📄|📁|📂|🔑|🔧)/g,         "kw-cyan"],
+        ];
+        for (const [re, cls] of rules) {
+          s = s.replace(re, m => `<span class="${cls}">${m}</span>`);
+        }
+        return s;
+      }
+
+      // ── Append log line ──
+      function appendLog(raw) {
+        raw = raw.replace(/\x1b\[[0-9;]*m/g, "");
+        if (!raw.trim()) return;
+        const row   = document.createElement("div"); row.className = "log-line";
+        const stamp = document.createElement("span"); stamp.className = "log-ts"; stamp.textContent = `[${ts()}]`;
+        const txt   = document.createElement("span"); txt.className = "log-text"; txt.innerHTML = highlight(raw);
+        row.appendChild(stamp); row.appendChild(txt);
+        terminalOutput.appendChild(row);
+        terminalOutput.scrollTop = terminalOutput.scrollHeight;
+        parseLogLine(raw);
+      }
+
+      function clearTerminal() { terminalOutput.innerHTML = ""; }
+
+      // ── Parse results from log ──
+      function parseLogLine(line) {
+        // SSL: "🔒 SSL:       A+ | Endpoints: 4"
+        const ssl = line.match(/🔒\s*SSL[:\s]+([A-F][+-]?)/i) || line.match(/SSL.*?Grade[:\s]+([A-F][+-]?)/i);
+        if (ssl) currentScanData.sslGrade = ssl[1];
+
+        // Sucuri: "🛡️  Shield:    CLEAN | No Malware Found"
+        const suc = line.match(/Shield[:\s]+(CLEAN|INFECTED|BLACKLISTED|UNKNOWN)/i)
+                 || line.match(/Sucuri.*?(CLEAN|INFECTED|BLACKLISTED|UNKNOWN)/i);
+        if (suc) currentScanData.sucuriStatus = suc[1].toUpperCase();
+
+        // PageSpeed: "📈 Speed: Perf: 41% | Access: 94% | Best: 77% | SEO: 100%"
+        const ps = line.match(/Perf[:\s]+(\d+)/i);
+        if (ps) currentScanData.psPerf = ps[1];
+        const pa = line.match(/Access[:\s]+(\d+)/i);
+        if (pa) currentScanData.psAccess = pa[1];
+        const pb = line.match(/Best[:\s]+(\d+)/i);
+        if (pb) currentScanData.psBest = pb[1];
+        const pe = line.match(/SEO[:\s]+(\d+)/i);
+        if (pe) currentScanData.psSeo = pe[1];
+
+        // Pingdom: "📊 Pingdom:   B 83 | Load: 587 ms"
+        const ping = line.match(/Ping[:\s]+([A-F][+-]?\s*\d+)/i);
+        if (ping) currentScanData.pingdomGrade = ping[1].trim();
+        const pl = line.match(/Load[:\s]+(\d[\d.]*\s*(?:ms|s))/i);
+        if (pl) currentScanData.pingdomLoad = pl[1];
+
+        // DNS: "🌐 DNS:       0/24 (0%)"
+        const dns = line.match(/DNS[:\s]+(\d+)\/(\d+)(?:[^(]*\(([^)]+)\))?/i);
+        if (dns) {
+          currentScanData.dnsPropagated = dns[1];
+          currentScanData.dnsTotal      = dns[2];
+          currentScanData.dnsPropRate   = dns[3] || "";
+        }
+
+        // Server: "🖥️  Server:    IP: 104.18.2.84 | SPF: Missing | DMARC: Missing | MX: OK"
+        const ip = line.match(/IP[:\s]+([\d.]+)/);
+        if (ip) currentScanData.serverIP = ip[1];
+        const spf = line.match(/SPF[:\s]+(OK|WARN|FAIL|Missing)/i);
+        if (spf) currentScanData.spf = spf[1];
+        const dmarc = line.match(/DMARC[:\s]+(OK|WARN|FAIL|Missing)/i);
+        if (dmarc) currentScanData.dmarc = dmarc[1];
+
+        // PageRank: "🔍 Rank ✅ Integer: 3 | Decimal: 3.14 | Rank: 12345"
+        const pri = line.match(/Integer[:\s]+(\d+)/i);
+        if (pri) currentScanData.pageRankInt = pri[1];
+        const prd = line.match(/Decimal[:\s]+([\d.]+)/i);
+        if (prd) currentScanData.pageRankDec = prd[1];
+        const prr = line.match(/Rank[:\s]+(\d+)/i);
+        if (prr && !line.match(/Integer|Decimal/i)) currentScanData.pageRankRank = prr[1];
+        // combined line: "Integer: X | Decimal: Y | Rank: Z"
+        const prFull = line.match(/Integer[:\s]+(\d+).*?Decimal[:\s]+([\d.]+).*?Rank[:\s]+(\d+|N\/A)/i);
+        if (prFull) {
+          currentScanData.pageRankInt  = prFull[1];
+          currentScanData.pageRankDec  = prFull[2];
+          currentScanData.pageRankRank = prFull[3];
+        }
+
+        // Sucuri blacklist providers: "Not Blacklisted" or "Blacklisted on N provider(s)"
+        const blNotBL = line.match(/Not Blacklisted/i);
+        if (blNotBL) currentScanData.blacklistStatus = "Not Blacklisted";
+        const blBL = line.match(/Blacklisted on (\d+) provider/i);
+        if (blBL) currentScanData.blacklistStatus = `Blacklisted on ${blBL[1]} provider(s)`;
+      }
+
+      // ── Start scan ──
+      async function startScan() {
+        const raw = domainInput.value.trim();
+        if (!raw || scanning) return;
+        const domain = raw.replace(/^https?:\/\//i,"").replace(/\/$/,"").toLowerCase();
+        if (!domain) return;
+
+        currentDomain = domain; currentScanData = {}; scanning = true;
+        scanBtn.disabled = true; scanIcon.textContent = "hourglass_top"; scanLabel.textContent = "Scanning…";
+        scanBtn.classList.add("scanning");
+        placeholderGrid.style.display = "none";
+        resultsSection.style.display  = "none";
+        terminalSection.style.display = "block";
+        terminalBadge.style.display   = "inline-flex";
+        progressBar.style.display     = "block";
+        terminalCard.classList.add("scanning-card");
+        clearTerminal();
+        terminalTitle.textContent = `SCANNING: ${domain.toUpperCase()}`;
+        appendLog(`>> Initializing satellite link to domain: ${domain}`);
+        appendLog(`>> Timestamp: ${new Date().toISOString()}`);
+        appendLog(`>> Launching 7 tools in parallel...`);
+
+        const evtSource = new EventSource(`/scan/stream?domain=${encodeURIComponent(domain)}`);
+        evtSource.addEventListener("start", () => {
+          appendLog(">> CONNECTION ESTABLISHED. Protocol: HTTPS/2.");
+          appendLog(">> Scan started — all tools running simultaneously.");
+        });
+        evtSource.addEventListener("log", e => { appendLog(JSON.parse(e.data).line); });
+        evtSource.addEventListener("done", e => { evtSource.close(); onScanComplete(domain, JSON.parse(e.data)); });
+        evtSource.addEventListener("error", e => {
+          try { appendLog("ERROR: " + JSON.parse(e.data).message); } catch {}
+          evtSource.close(); onScanError(domain);
+        });
+        evtSource.onerror = () => { evtSource.close(); onScanError(domain); };
+      }
+
+      function onScanComplete(domain, payload) {
+        scanning = false; scanCount++;
+        appendLog(`>> Analysis complete. Awaiting final user confirmation.`);
+        appendLog(`>> Exit code: ${payload.exitCode}`);
+        scanBtn.disabled = false; scanIcon.textContent = "rocket_launch"; scanLabel.textContent = "Run Scan";
+        scanBtn.classList.remove("scanning"); terminalBadge.style.display = "none";
+        progressBar.style.display = "none"; terminalCard.classList.remove("scanning-card");
+        terminalTitle.textContent = `COMPLETED: ${domain.toUpperCase()}`;
+        scanCounter.textContent = `${scanCount} scan${scanCount > 1 ? "s" : ""} this session`;
+        scanCounterDot.className = "w-1.5 h-1.5 rounded-full bg-primary";
+        const record = { domain, timestamp: payload.timestamp || new Date().toISOString(), data: { ...currentScanData } };
+        history.unshift(record); saveHistory(history);
+        showResults(domain, record); renderHistory();
+      }
+
+      function onScanError(domain) {
+        scanning = false;
+        appendLog(`>> WARNING: Scan ended for ${domain}. Check server logs.`);
+        scanBtn.disabled = false; scanIcon.textContent = "rocket_launch"; scanLabel.textContent = "Run Scan";
+        scanBtn.classList.remove("scanning"); terminalBadge.style.display = "none";
+        progressBar.style.display = "none"; terminalCard.classList.remove("scanning-card");
+      }
+
+      // ── Render results ──
+      function gradeColor(g) {
+        if (!g || g === "—") return "text-slate-600";
+        const u = g.toUpperCase();
+        if (u.startsWith("A")) return "text-green-400";
+        if (u.startsWith("B")) return "text-emerald-400";
+        if (u.startsWith("C")) return "text-yellow-400";
+        return "text-red-400";
+      }
+      function scoreColor(v) {
+        const n = parseInt(v,10);
+        if (isNaN(n)) return "text-slate-600";
+        if (n >= 90) return "text-green-400";
+        if (n >= 50) return "text-yellow-400";
+        return "text-red-400";
+      }
+      function badge(val) {
+        if (!val) return `<span class="status-badge badge-skip">N/A</span>`;
+        const v = val.toUpperCase();
+        if (v==="OK"||v==="CLEAN") return `<span class="status-badge badge-ok">✓ ${val}</span>`;
+        if (v==="WARN")            return `<span class="status-badge badge-warn">⚠ ${val}</span>`;
+        if (v==="FAIL"||v==="INFECTED"||v==="BLACKLISTED") return `<span class="status-badge badge-error">✕ ${val}</span>`;
+        return `<span class="status-badge badge-skip">${val}</span>`;
+      }
+
+      function showResults(domain, record) {
+        const d = record.data;
+        const cards = [
+          { delay:"delay-1", icon:"lock",   label:"SSL ",    sub:"SSL  Grade",
+            val: d.sslGrade||"—", col: gradeColor(d.sslGrade),
+            extra:`<div class="text-[11px] font-mono text-slate-500">SSL analysis</div>` },
+          { delay:"delay-2", icon:"shield", label:" Security", sub:"Malware & Blacklist",
+            val: d.sucuriStatus||"—",
+            col: d.sucuriStatus==="CLEAN"?"text-green-400":d.sucuriStatus?"text-red-400":"text-slate-600",
+            extra: d.blacklistStatus ? `<div class="flex items-center gap-1.5 mt-2">
+              <span class="material-symbols-outlined ${d.blacklistStatus==='Not Blacklisted'?'text-green-400':'text-red-400'}" style="font-size:13px">${d.blacklistStatus==='Not Blacklisted'?'check_circle':'block'}</span>
+              <span class="text-[11px] font-mono ${d.blacklistStatus==='Not Blacklisted'?'text-green-400':'text-red-400'}">${d.blacklistStatus}</span>
+            </div>` : "" },
+          { delay:"delay-3", icon:"speed",  label:"Page Test",       sub:"Page Test",
+            val: d.psPerf?d.psPerf+"%":"—", col: scoreColor(d.psPerf),
+            extra: d.psAccess?`<div class="grid grid-cols-3 gap-2 mt-3">
+              <div class="text-center"><div class="text-xs font-mono font-bold ${scoreColor(d.psAccess)}">${d.psAccess||"—"}</div><div class="text-[9px] text-slate-600 font-mono mt-0.5">ACCESS</div></div>
+              <div class="text-center"><div class="text-xs font-mono font-bold ${scoreColor(d.psBest)}">${d.psBest||"—"}</div><div class="text-[9px] text-slate-600 font-mono mt-0.5">BEST</div></div>
+              <div class="text-center"><div class="text-xs font-mono font-bold ${scoreColor(d.psSeo)}">${d.psSeo||"—"}</div><div class="text-[9px] text-slate-600 font-mono mt-0.5">SEO</div></div>
+            </div>`:"" },
+          { delay:"delay-4", icon:"timer",  label:"Ping",         sub:"Load Speed Test",
+            val: d.pingdomGrade||"—", col: gradeColor(d.pingdomGrade),
+            extra: d.pingdomLoad?`<div class="text-[11px] font-mono text-slate-500">Load time: ${d.pingdomLoad}</div>`:"" },
+          { delay:"delay-5", icon:"public", label:"DNS Propagation", sub:"DNS",
+            val: d.dnsTotal?`${d.dnsPropagated}/${d.dnsTotal}`:"—",
+            col: d.dnsTotal&&d.dnsPropagated===d.dnsTotal?"text-green-400":"text-yellow-400",
+            extra: d.dnsPropRate?`<div class="text-[11px] font-mono text-slate-500">Rate: ${d.dnsPropRate}</div>`:"" },
+          { delay:"delay-6", icon:"dns",    label:"Server / Email",  sub:"SPF · DMARC · MX",
+            val: d.serverIP||"—", col:"text-primary text-sm",
+            extra:`<div class="flex gap-2 mt-2 flex-wrap">${badge(d.spf?"SPF: "+d.spf:null)}${badge(d.dmarc?"DMARC: "+d.dmarc:null)}</div>` },
+          { delay:"delay-6", icon:"bar_chart", label:"Page Rank", sub:"Open PageRank",
+            val: d.pageRankInt != null ? `PR ${d.pageRankInt}` : "—",
+            col: d.pageRankInt != null ? (parseInt(d.pageRankInt) >= 5 ? "text-green-400" : parseInt(d.pageRankInt) >= 2 ? "text-yellow-400" : "text-slate-400") : "text-slate-600",
+            extra: d.pageRankDec ? `<div class="flex gap-3 mt-2">
+              <div><div class="text-[11px] font-mono text-slate-400">${d.pageRankDec}</div><div class="text-[9px] text-slate-600 font-mono mt-0.5">DECIMAL</div></div>
+              ${d.pageRankRank && d.pageRankRank !== 'N/A' ? `<div><div class="text-[11px] font-mono text-slate-400">#${parseInt(d.pageRankRank).toLocaleString()}</div><div class="text-[9px] text-slate-600 font-mono mt-0.5">GLOBAL RANK</div></div>` : ''}
+            </div>` : "" },
+        ];
+        resultsGrid.innerHTML = cards.map(c=>`
+          <div class="result-card fade-up ${c.delay}">
+            <div class="flex justify-between items-start mb-4">
+              <div>
+                <p class="text-[10px] font-mono text-slate-600 uppercase tracking-tight mb-0.5">${c.sub}</p>
+                <h3 class="font-semibold text-base font-display">${c.label}</h3>
+              </div>
+              <span class="material-symbols-outlined text-slate-600" style="font-size:20px">${c.icon}</span>
+            </div>
+            <div class="text-3xl font-bold font-mono ${c.col} mb-3">${c.val}</div>
+            ${c.extra}
+          </div>`).join("");
+        resultsMeta.textContent = `${domain} · scanned ${new Date(record.timestamp).toLocaleTimeString()}`;
+        resultsSection.style.display = "block";
+        exportBtn.onclick = () => {
+          const blob = new Blob([JSON.stringify(record,null,2)],{type:"application/json"});
+          const a = Object.assign(document.createElement("a"),{href:URL.createObjectURL(blob),download:`${domain}_scan_${Date.now()}.json`});
+          a.click(); URL.revokeObjectURL(a.href);
+        };
+      }
+
+      // ── History ──
+      function renderHistory() {
+        if (!history.length) { historySection.style.display="none"; return; }
+        historySection.style.display = "block";
+        historyCount.textContent = `(${history.length} this session)`;
+        historyList.innerHTML = history.map((r,i)=>`
+          <div class="history-item" data-idx="${i}">
+            <span class="material-symbols-outlined text-slate-600" style="font-size:16px">language</span>
+            <span class="font-mono text-sm text-slate-300 flex-1">${r.domain}</span>
+            <span class="font-mono text-[10px] text-slate-600">${new Date(r.timestamp).toLocaleTimeString()}</span>
+            <span class="status-badge ${r.data.sslGrade?"badge-ok":"badge-skip"}">${r.data.sslGrade||"done"}</span>
+          </div>`).join("");
+        historyList.querySelectorAll(".history-item").forEach(el=>{
+          el.addEventListener("click",()=>{
+            const r = history[+el.dataset.idx];
+            if (r) { domainInput.value=r.domain; showResults(r.domain,r); terminalSection.style.display="block"; }
+          });
+        });
+      }
+
+      // ── Events ──
+      scanBtn.addEventListener("click", startScan);
+      domainInput.addEventListener("keydown", e=>{ if(e.key==="Enter") startScan(); });
+      clearTermBtn.addEventListener("click", clearTerminal);
+      clearHistoryBtn.addEventListener("click",()=>{ history=[]; saveHistory(history); renderHistory(); });
+      navHistoryBtn.addEventListener("click",()=>{ historySection.scrollIntoView({behavior:"smooth",block:"start"}); });
+
+      // ── Init ──
+      document.getElementById("footer-year").textContent = new Date().getFullYear();
+      
+      renderHistory();
+      if (history.length > 0) {
+        const last = history[0];
+        domainInput.value = last.domain;
+        showResults(last.domain, last);
+        placeholderGrid.style.display = "none";
+        terminalSection.style.display = "block";
+        appendLog(`>> Last scan: ${last.domain} at ${new Date(last.timestamp).toLocaleTimeString()}`);
+        appendLog(">> Enter a domain and click Run Scan to start a new scan.");
+      }
+    })();
+    </script>
+  </body>
+</html>

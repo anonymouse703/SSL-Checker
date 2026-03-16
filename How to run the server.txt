@@ -1,0 +1,11 @@
+Run Server
+node server.js
+
+# Open your browser
+http://localhost:3000
+
+View db
+
+
+# Quick CLI view
+node -e "const db=require('better-sqlite3')('leads.db'); console.table(db.prepare('SELECT * FROM leads').all())"
